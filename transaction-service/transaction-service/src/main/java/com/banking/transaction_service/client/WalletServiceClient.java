@@ -12,11 +12,11 @@ import java.util.UUID;
 public interface WalletServiceClient {
 
     @GetExchange("/{userId}")
-    WalletResponse getWallet(@PathVariable UUID id);
+    WalletResponse getWallet(@PathVariable("userId") UUID userId);
 
     @PostExchange("/{userId}/debit")
-    WalletResponse debit(@PathVariable UUID id, @RequestBody WalletOperationRequest request);
+    WalletResponse debit(@PathVariable("userId") UUID userId, @RequestBody WalletOperationRequest request);
 
     @PostExchange("/{userId}/credit")
-    WalletResponse credit(@PathVariable UUID id, @RequestBody WalletOperationRequest request);
+    WalletResponse credit(@PathVariable("userId") UUID userId, @RequestBody WalletOperationRequest request);
 }
