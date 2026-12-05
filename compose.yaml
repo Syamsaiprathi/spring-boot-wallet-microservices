@@ -1,0 +1,30 @@
+services:
+  wallet-postgres:
+    image: postgres:17-alpine
+    container_name: wallet-postgres
+    environment:
+      POSTGRES_DB: wallet_db
+      POSTGRES_USER: wallet_user
+      POSTGRES_PASSWORD: wallet_password
+      TZ: Asia/Kolkata
+    ports:
+      - "5435:5432"
+    volumes:
+      - wallet_pgdata:/var/lib/postgresql
+
+  transaction-postgres:
+    image: postgres:17-alpine
+    container_name: transaction-postgres
+    environment:
+      POSTGRES_DB: transaction_db
+      POSTGRES_USER: transaction_user
+      POSTGRES_PASSWORD: transaction_password
+      TZ: Asia/Kolkata
+    ports:
+      - "5436:5432"
+    volumes:
+      - transaction_pgdata:/var/lib/postgresql
+
+volumes:
+  wallet_pgdata:
+  transaction_pgdata:
