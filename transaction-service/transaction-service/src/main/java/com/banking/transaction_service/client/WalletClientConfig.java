@@ -16,7 +16,7 @@ public class WalletClientConfig {
     @Bean
     public WalletServiceClient walletServiceClient(
             RestClient.Builder builder,
-            @Value("${wallet.service.base-url}") String baseUrl
+            @Value("${wallet.service.base-url:http://localhost:8081}") String baseUrl
     ) {
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(Duration.ofSeconds(3));
