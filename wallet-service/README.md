@@ -136,4 +136,4 @@ curl -X POST http://localhost:8081/api/v1/wallets \
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/Syamsaiprathi/spring-boot-wallet-microservices.git) file for details.
