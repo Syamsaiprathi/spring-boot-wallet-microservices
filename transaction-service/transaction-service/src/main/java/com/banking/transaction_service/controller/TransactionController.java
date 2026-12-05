@@ -1,0 +1,36 @@
+package com.banking.transaction_service.controller;
+
+import com.banking.transaction_service.dto.TransactionResponse;
+import com.banking.transaction_service.dto.TransferRequest;
+import com.banking.transaction_service.service.TransactionService;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/api/v1/transactions")
+@RequiredArgsConstructor
+public class TransactionController {
+
+    private final TransactionService transactionService;
+
+    @PostMapping("/transfer")
+    public ResponseEntity<TransactionResponse> transfer(
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @Valid @RequestBody TransferRequest request
+    ) {
+        TransactionResponse response = transactionService.transfer(idempotencyKey, request);
+        return ResponseEntity.ok(response);
+    }
+
+    @GetMapping("/wallet/{walletId}")
+    public ResponseEntity<List<TransactionResponse>> getWalletTransactions(
+            @PathVariable UUID walletId
+    ) {
+        return ResponseEntity.ok(transactionService.getWalletTransactions(walletId));
+    }
+}
