@@ -3,11 +3,9 @@ package com.banking.transaction_service.service;
 import com.banking.transaction_service.client.WalletOperationRequest;
 import com.banking.transaction_service.client.WalletServiceClient;
 import com.banking.transaction_service.dto.TransactionResponse;
+import com.banking.transaction_service.dto.TransferEventPayload;
 import com.banking.transaction_service.dto.TransferRequest;
-import com.banking.transaction_service.entity.LedgerEntry;
-import com.banking.transaction_service.entity.LedgerEntryType;
-import com.banking.transaction_service.entity.Transaction;
-import com.banking.transaction_service.entity.TransactionStatus;
+import com.banking.transaction_service.entity.*;
 import com.banking.transaction_service.exception.IdempotencyConflictException;
 import com.banking.transaction_service.exception.InvalidTransferException;
 import com.banking.transaction_service.repository.LedgerEntryRepository;
@@ -18,6 +16,12 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClientException;
+import com.banking.transaction_service.entity.OutboxEvent;
+import com.banking.transaction_service.repository.OutboxEventRepository;
+import java.time.Instant;
+import java.util.UUID;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 
 import java.util.List;
 import java.util.Optional;
@@ -32,6 +36,8 @@ public class TransactionService {
     private final LedgerEntryRepository ledgerEntryRepository;
     private final WalletServiceClient walletServiceClient;
     private final TransactionTemplate transactionTemplate;
+    private final OutboxEventRepository outboxEventRepository;
+    private final ObjectMapper objectMapper;
 
     public TransactionResponse transfer(String idempotencyKey, TransferRequest request) {
         if (request.sourceWalletId().equals(request.destinationWalletId())) {
@@ -142,5 +148,34 @@ public class TransactionService {
         transaction.setStatus(TransactionStatus.FAILED);
         transaction.setFailureReason(reason);
         return transactionRepository.save(transaction);
+    }
+
+    private void saveOutboxEvent(Transaction tx, String eventType) {
+        UUID eventId = UUID.randomUUID();
+        TransferEventPayload payload = new TransferEventPayload(
+                eventId,
+                eventType,
+                tx.getId(),
+                tx.getSourceWalletId(),
+                tx.getDestinationWalletId(),
+                tx.getAmount(),
+                tx.getCurrency(),
+                tx.getStatus().name(),
+                tx.getFailureReason(),
+                Instant.now()
+        );
+        try {
+            String json = objectMapper.writeValueAsString(payload);
+            OutboxEvent event = OutboxEvent.create(
+                    eventId,
+                    "TRANSACTION",
+                    tx.getId(),
+                    eventType,
+                    json
+            );
+            outboxEventRepository.save(event);
+        } catch (JacksonException ex) {
+            throw new IllegalStateException("Failed to serialize outbox event for transaction " + tx.getId(), ex);
+        }
     }
 }

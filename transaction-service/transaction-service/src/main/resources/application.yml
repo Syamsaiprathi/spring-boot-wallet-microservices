@@ -13,7 +13,7 @@ spring:
   jpa:
     hibernate:
       ddl-auto: update
-    show-sql: true
+    show-sql: false
 
   flyway:
     enabled: true
@@ -22,3 +22,21 @@ spring:
   wallet:
     service:
       base-url: http://localhost:8081
+
+  kafka:
+    bootstrap-servers: localhost:9092
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      retries: 3
+
+app:
+  kafka:
+    topic:
+      transactions: wallet.transactions
+  outbox:
+    poll-interval-ms: 2000
+    batch-size: 20
+    scheduling:
+      enabled: true
