@@ -1,70 +1,46 @@
-# Digital Wallet Microservices Platform
+# Spring Boot Wallet Microservices Platform
 
-A distributed digital wallet and ledger system built with **Java 17+**, **Spring Boot**, **Gradle**, **PostgreSQL**, **Flyway**, and **Docker**. Designed around production fintech patterns—including **database-enforced idempotency**, **immutable double-entry ledger accounting**, **optimistic locking**, and **Saga compensating rollbacks**—to guarantee financial consistency across independent microservices.
-
----
-
-## System Architecture
-
-### Currently Implemented Services
-| Service | Port | Database | Responsibilities |
-| :--- | :--- | :--- | :--- |
-| **`wallet-service`** | `8081` | PostgreSQL (`wallet_db`, port `5432`) | Wallet creation, balance queries, atomic credit & debit operations |
-| **`transaction-service`** | `8082` | PostgreSQL (`transaction_db`, port `5436`) | Transfer orchestration, `Idempotency-Key` enforcement, immutable double-entry ledger, Saga rollbacks |
-
-### Planned Platform Services
-| Service | Responsibilities |
-| :--- | :--- |
-| **API Gateway** | Single entry point, routing, rate limiting, and JWT validation |
-| **User & Auth Service** | User registration, login, KYC metadata, and JWT token issuance |
-| **Notification Service** | Asynchronous email/SMS/push alerts consumed via Kafka or RabbitMQ |
-| **Payment Gateway Service** *(Optional)* | External top-up and withdrawal simulation |
+An event-driven banking and digital wallet microservices platform built with **Java 25**, **Spring Boot 4.2.0**, **PostgreSQL**, **Flyway**, **Apache Kafka (KRaft)**, and **Docker Compose**.
 
 ---
 
-## Key Distributed Systems Patterns
+## Architecture Overview
 
-*   **Database-Enforced Idempotency:** Every `POST /api/v1/transactions/transfer` requires an `Idempotency-Key` header backed by a `UNIQUE` database constraint. Replaying a `COMPLETED` or `FAILED` key returns the cached result without re-executing; concurrent `PENDING` requests return `409 Conflict`.
-*   **Saga Pattern (Compensating Transactions):** If debiting the source wallet succeeds but crediting the destination wallet fails, `transaction-service` automatically issues a compensating credit back to the source wallet and records the transaction as `FAILED`.
-*   **Immutable Double-Entry Ledger:** Completed transfers write two immutable rows (`DEBIT` and `CREDIT`) to `ledger_entries` using `NUMERIC(19, 4)` precision. Completed ledger records are never mutated; reversals are recorded as new offsetting entries.
-*   **Optimistic Locking & Schema Migrations:** Entities use `@Version` to prevent lost updates under concurrent writes, and all schema changes are version-controlled with **Flyway**.
-*   **Declarative Inter-Service Communication:** `transaction-service` communicates with `wallet-service` via Spring's `RestClient` and `@HttpExchange` (`WalletServiceClient`).
+| Service | Port | Database (Host Port) | Responsibility |
+|---|---|---|---|
+| `wallet-service` | `8081` | `wallet_db` (`5435`) | Wallet CRUD, balance management, atomic debit/credit, optimistic locking (`@Version`). |
+| `transaction-service` | `8082` | `transaction_db` (`5436`) | Idempotent transfers (`Idempotency-Key`), immutable double-entry ledger (`NUMERIC(19,4)`), Saga compensating rollbacks, and Transactional Outbox publishing. |
+| `notification-service` | `8083` | `notification_db` (`5437`) | Kafka consumer with DB-backed idempotent deduplication (`processed_events`), exponential backoff retries, and Dead Letter Topic (`wallet.transactions.DLT`) routing. |
 
----
+### Shared Infrastructure (`compose.yaml`)
 
-## Tech Stack
-
-*   **Core:** Java 17+, Spring Boot 3.x+, Spring Data JPA, Spring Web (`RestClient` / `@HttpExchange`)
-*   **Build Tool:** Gradle
-*   **Databases & Caching:** PostgreSQL 17 (`postgres:17-alpine`), Flyway, Redis 7 (`redis:7-alpine`, planned for caching/rate-limiting)
-*   **Messaging & Observability (Planned):** Apache Kafka / RabbitMQ, Micrometer, Prometheus, Grafana
-*   **Infrastructure & CI/CD:** Docker, Docker Compose (with `messaging` and `apps` profiles), GitHub Actions
-*   **Testing:** JUnit 5, Mockito, Spring Boot Test
-
----
-
-## Project Roadmap & Milestones
-
-- [x] **Milestone 1: `wallet-service`** — Wallet CRUD, credit/debit endpoints, PostgreSQL containerization, Flyway migrations, optimistic locking
-- [x] **Milestone 2: `transaction-service`** — Cross-service transfers, `Idempotency-Key` enforcement, immutable double-entry ledger, Saga compensating rollbacks, Mockito unit tests
-- [ ] **Milestone 3: API Gateway & User/Auth Service** — Centralized routing, JWT authentication, and Redis-backed rate limiting
-- [ ] **Milestone 4: Event-Driven Notifications & Observability** — Kafka/RabbitMQ integration, `notification-service`, metrics, and GitHub Actions CI
+| Container | Host Port | Purpose |
+|---|---|---|
+| `wallet-postgres` | `5435` | PostgreSQL 17 (`wallet_db`) |
+| `transaction-postgres` | `5436` | PostgreSQL 17 (`transaction_db`) |
+| `notification-postgres` | `5437` | PostgreSQL 17 (`notification_db`) |
+| `wallet-redis` | `6379` | Redis 7 cache/coordination |
+| `wallet-kafka` | `9092` | Apache Kafka 3.9.1 (KRaft mode, 3 partitions) |
+| `wallet-kafka-ui` | `8090` | Browser UI for inspecting topics, messages, and consumer lag |
 
 ---
 
-## Getting Started
+## Completed Milestones
 
-### Prerequisites
-*   Java 17+
-*   Docker Desktop
-*   Git
+- [x] **Milestone 1 — Wallet Service:** REST API on port `8081`, containerized PostgreSQL, Flyway migrations, optimistic locking, and balance validation.
+- [x] **Milestone 2 — Transaction & Ledger Service:** REST API on port `8082`, declarative HTTP client (`RestClient` / `@HttpExchange`), database-enforced `Idempotency-Key` protection, immutable ledger entries, and Saga compensating credits on failure.
+- [x] **Milestone 3 — Event-Driven Messaging (Kafka + Outbox):**
+  - Transactional Outbox (`outbox_events` table + `FOR UPDATE SKIP LOCKED` scheduled relay) in `transaction-service`.
+  - Event-driven `notification-service` on port `8083` with `processed_events` (`ON CONFLICT DO NOTHING`) idempotent consumption.
+  - Exponential backoff retries (`1s` -> `2s` -> `4s`) and automatic poison-pill routing to `wallet.transactions.DLT`.
 
-### 1. Start Infrastructure Containers
+---
+
+## Local Setup & Running
+
+### 1. Start Infrastructure
 From the repository root:
-```powershell
-# Start core databases (PostgreSQL)
-docker compose up -d
 
-# Optional: include messaging or containerized app profiles when configured
-# docker compose --profile messaging up -d
-# docker compose --profile apps up -d
+```powershell
+docker compose up -d
+docker compose ps

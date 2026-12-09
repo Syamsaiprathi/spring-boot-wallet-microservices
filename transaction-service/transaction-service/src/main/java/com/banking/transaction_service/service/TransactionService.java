@@ -9,23 +9,20 @@ import com.banking.transaction_service.entity.*;
 import com.banking.transaction_service.exception.IdempotencyConflictException;
 import com.banking.transaction_service.exception.InvalidTransferException;
 import com.banking.transaction_service.repository.LedgerEntryRepository;
+import com.banking.transaction_service.repository.OutboxEventRepository;
 import com.banking.transaction_service.repository.TransactionRepository;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClientException;
-import com.banking.transaction_service.entity.OutboxEvent;
-import com.banking.transaction_service.repository.OutboxEventRepository;
-import java.time.Instant;
-import java.util.UUID;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
-
-import java.util.List;
-import java.util.Optional;
-import java.util.UUID;
 
 @Slf4j
 @Service
@@ -99,7 +96,7 @@ public class TransactionService {
             return TransactionResponse.from(failed);
         }
 
-        // 5. Atomically mark COMPLETED and write immutable double-entry ledger rows
+        // 5. Atomically mark COMPLETED, write double-entry ledger rows, and save outbox event
         Transaction completed = transactionTemplate.execute(status -> {
             transaction.setStatus(TransactionStatus.COMPLETED);
             Transaction saved = transactionRepository.save(transaction);
@@ -121,6 +118,7 @@ public class TransactionService {
                     .build();
 
             ledgerEntryRepository.saveAll(List.of(debitEntry, creditEntry));
+            saveOutboxEvent(saved, "TRANSFER_COMPLETED");
             return saved;
         });
 
@@ -145,9 +143,13 @@ public class TransactionService {
     }
 
     private Transaction markFailed(Transaction transaction, String reason) {
-        transaction.setStatus(TransactionStatus.FAILED);
-        transaction.setFailureReason(reason);
-        return transactionRepository.save(transaction);
+        return transactionTemplate.execute(status -> {
+            transaction.setStatus(TransactionStatus.FAILED);
+            transaction.setFailureReason(reason);
+            Transaction saved = transactionRepository.save(transaction);
+            saveOutboxEvent(saved, "TRANSFER_FAILED");
+            return saved;
+        });
     }
 
     private void saveOutboxEvent(Transaction tx, String eventType) {
