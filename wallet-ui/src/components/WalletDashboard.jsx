@@ -54,6 +54,7 @@ const styles = {
   subtitle: { margin: "0.25rem 0 0", color: "#64748b", fontSize: "0.95rem" },
   refreshBtn: {
     padding: "0.55rem 1rem",
+    color: "#0f172a",
     borderRadius: "8px",
     border: "1px solid #cbd5e1",
     background: "#fff",

@@ -30,6 +30,22 @@ spring:
 
       server:
         webflux:
+          globalcors:
+            cors-configurations:
+              '[/**]':
+                allowed-origins:
+                  - "http://localhost:5173"
+                allowed-methods:
+                  - GET
+                  - POST
+                  - PUT
+                  - DELETE
+                  - OPTIONS
+                allowed-headers:
+                  - Authorization
+                  - Content-Type
+                  - Idempotency-Key
+                allow-credentials: true
           routes:
             - id: wallet-service
               uri: http://localhost:8081

@@ -26,10 +26,10 @@ export async function submitTransfer(token, { fromUserId, toUserId, amount, curr
       "Idempotency-Key": idempotencyKey,
     },
     body: JSON.stringify({
-      fromUserId,
-      toUserId,
+      sourceWalletId: fromUserId,
+      destinationWalletId: toUserId,
       amount: Number(amount),
-      currency,
+      currency: currency || "USD",
     }),
   });
 
