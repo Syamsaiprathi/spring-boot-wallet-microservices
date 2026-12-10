@@ -1,0 +1,52 @@
+server:
+  port: 8085
+
+spring:
+  application:
+    name: api-gateway
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: https://dev-hqc0jm0ebvf0mwta.us.auth0.com/
+          jwk-set-uri: https://dev-hqc0jm0ebvf0mwta.us.auth0.com/.well-known/jwks.json
+          audiences:
+            - https://api.wallet-platform.com
+  cloud:
+    gateway:
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowedOrigins:
+              - "http://localhost:5173"
+            allowedMethods:
+              - GET
+              - POST
+              - PUT
+              - DELETE
+              - OPTIONS
+            allowedHeaders:
+              - "*"
+
+      server:
+        webflux:
+          routes:
+            - id: wallet-service
+              uri: http://localhost:8081
+              predicates:
+                - Path=/api/v1/wallets/**
+            - id: transaction-service
+              uri: http://localhost:8082
+              predicates:
+                - Path=/api/v1/transactions/**
+
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+logging:
+  level:
+    org.springframework.security: DEBUG
