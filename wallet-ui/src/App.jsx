@@ -3,6 +3,7 @@ import { useAuth0 } from "@auth0/auth0-react";
 import { fetchWallets } from "./api/walletApi";
 import WalletDashboard from "./components/WalletDashboard";
 import TransferForm from "./components/TransferForm";
+import TransactionHistory from "./components/TransactionHistory";
 
 export default function App() {
   const { isLoading, isAuthenticated, user, loginWithRedirect, logout, getAccessTokenSilently } =
@@ -66,6 +67,12 @@ export default function App() {
               Dashboard
             </button>
             <button
+              onClick={() => setActiveTab("history")}
+              style={activeTab === "history" ? styles.activeTab : styles.tab}
+            >
+            History
+          </button>
+            <button
               onClick={() => setActiveTab("transfer")}
               style={activeTab === "transfer" ? styles.activeTab : styles.tab}
             >
@@ -73,18 +80,25 @@ export default function App() {
             </button>
           </div>
 
-          {activeTab === "dashboard" ? (
+          {activeTab === "dashboard" && (
             <WalletDashboard
               wallets={wallets}
               loading={loadingWallets}
               error={error}
               onRefresh={loadWallets}
             />
-          ) : (
+          )}
+          {activeTab === "transfer" && (
             <TransferForm
               wallets={wallets}
               getAccessTokenSilently={getAccessTokenSilently}
               onTransferSuccess={loadWallets}
+            />
+          )}
+          {activeTab === "history" && (
+            <TransactionHistory
+              wallets={wallets}
+              getAccessTokenSilently={getAccessTokenSilently}
             />
           )}
         </main>

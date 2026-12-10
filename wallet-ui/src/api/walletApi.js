@@ -39,3 +39,18 @@ export async function submitTransfer(token, { fromUserId, toUserId, amount, curr
   }
   return response.json();
 }
+
+export async function fetchTransactions(token) {
+  const response = await fetch(`${API_BASE_URL}/api/v1/transactions`, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+  });
+
+  if (!response.ok) {
+    throw new Error(`Failed to fetch transactions (${response.status})`);
+  }
+  return response.json();
+}

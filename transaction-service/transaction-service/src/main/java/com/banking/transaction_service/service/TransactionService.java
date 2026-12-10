@@ -21,6 +21,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClientException;
+import org.springframework.data.domain.Sort;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
@@ -132,6 +133,13 @@ public class TransactionService {
                 .map(TransactionResponse::from)
                 .toList();
     }
+
+    public List<TransactionResponse> getAllTransactions() {
+    return transactionRepository.findAll(Sort.by(Sort.Direction.DESC, "createdAt"))
+            .stream()
+            .map(TransactionResponse::from)
+            .toList();
+}
 
     private TransactionResponse handleExistingTransaction(Transaction existing) {
         if (existing.getStatus() == TransactionStatus.PENDING) {

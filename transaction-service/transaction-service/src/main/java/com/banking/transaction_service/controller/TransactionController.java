@@ -5,6 +5,7 @@ import com.banking.transaction_service.dto.TransferRequest;
 import com.banking.transaction_service.service.TransactionService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -26,6 +27,11 @@ public class TransactionController {
         TransactionResponse response = transactionService.transfer(idempotencyKey, request);
         return ResponseEntity.ok(response);
     }
+
+    @GetMapping
+public ResponseEntity<List<TransactionResponse>> getAllTransactions() {
+    return ResponseEntity.ok(transactionService.getAllTransactions());
+}
 
     @GetMapping("/wallet/{walletId}")
     public ResponseEntity<List<TransactionResponse>> getWalletTransactions(
