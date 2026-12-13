@@ -1,7 +1,27 @@
 plugins {
 	id 'java'
+	id 'checkstyle'
+	id 'com.diffplug.spotless' version '6.25.0'
 	id 'org.springframework.boot' version '4.2.0'
 	id 'io.spring.dependency-management' version '1.1.7'
+}
+
+checkstyle {
+    toolVersion = '10.17.0'
+    configFile = file("${rootDir}/config/checkstyle/checkstyle.xml")
+    maxWarnings = 0
+}
+
+spotless {
+    java {
+        // Auto-removes trailing whitespace and normalizes line endings
+        trimTrailingWhitespace()
+        endWithNewline()
+        // Auto-fixes leading indentation (4 spaces)
+        indentWithSpaces(4)
+        // Auto-removes unused imports
+        removeUnusedImports()
+    }
 }
 
 group = 'com.banking'
@@ -42,4 +62,9 @@ tasks.named('test') {
 
 tasks.named('bootRun') {
     jvmArgs '-Duser.timezone=Asia/Kolkata'
+}
+
+// Auto-fix formatting every time you run a build
+tasks.named('compileJava') {
+    dependsOn 'spotlessApply'
 }

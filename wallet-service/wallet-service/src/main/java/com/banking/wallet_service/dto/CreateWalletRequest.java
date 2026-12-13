@@ -8,6 +8,10 @@ public record CreateWalletRequest(
     @NotNull(message = "User ID is required")
     UUID userId,
 
-    @Size(min = 3, max = 3, message = "Currency must be a 3-letter ISO code (e.g., USD, INR)")
+    @Size(
+        min = 3,
+        max = 3,
+        message = "Currency must be a 3-letter ISO code (e.g., USD, INR)"
+    )
     String currency
 ) {}

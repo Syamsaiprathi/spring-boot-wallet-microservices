@@ -6,8 +6,11 @@ import org.springframework.boot.test.context.SpringBootTest;
 @SpringBootTest
 class WalletServiceApplicationTests {
 
-	@Test
-	void contextLoads() {
-	}
+    /**
+     * Verifies that the Spring application context starts.
+     */
+    @Test
+    void contextLoads() {
+    }
 
 }

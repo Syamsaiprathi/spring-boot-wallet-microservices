@@ -12,6 +12,12 @@ public record WalletResponse(
     BigDecimal balance,
     Instant updatedAt
 ) {
+    /**
+     * Creates a response from a wallet entity.
+     *
+     * @param wallet the wallet entity
+     * @return the wallet response
+     */
     public static WalletResponse from(Wallet wallet) {
         return new WalletResponse(
             wallet.getId(),
