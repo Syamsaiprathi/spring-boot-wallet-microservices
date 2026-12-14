@@ -17,6 +17,10 @@ spring:
     enabled: true
   kafka:
     bootstrap-servers: localhost:9092
+    template:
+      observation-enabled: true
+    listener:
+      observation-enabled: true
     consumer:
       group-id: notification-service-group
       auto-offset-reset: earliest
@@ -31,3 +35,26 @@ app:
     topic:
       transactions: wallet.transactions
       transactions-dlt: wallet.transactions.DLT
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+  tracing:
+    sampling:
+      probability: 1.0 # 100% sampling for local dev
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: http://localhost:4318/v1/traces
+          metrics:
+            export:
+              enabled: false
