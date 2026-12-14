@@ -10,6 +10,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.banking.transaction_service.client.ResilientWalletClient;
 import com.banking.transaction_service.client.WalletOperationRequest;
 import com.banking.transaction_service.client.WalletServiceClient;
 import com.banking.transaction_service.dto.TransactionResponse;
@@ -50,7 +51,7 @@ class TransactionServiceTest {
     private LedgerEntryRepository ledgerEntryRepository;
 
     @Mock
-    private WalletServiceClient walletServiceClient;
+    private ResilientWalletClient walletServiceClient;
 
     @Mock
     private TransactionTemplate transactionTemplate;
@@ -64,13 +65,13 @@ class TransactionServiceTest {
     @BeforeEach
     void setUp() {
         objectMapper = JsonMapper.builder().build();
-        transactionService = new TransactionService(
-                transactionRepository,
-                ledgerEntryRepository,
-                walletServiceClient,
-                transactionTemplate,
-                outboxEventRepository,
-                objectMapper
+            transactionService = new TransactionService(
+            transactionRepository,
+            ledgerEntryRepository,
+            transactionTemplate,
+            outboxEventRepository,
+            walletServiceClient,
+            objectMapper
         );
 
         lenient().when(transactionTemplate.execute(any())).thenAnswer(invocation -> {
