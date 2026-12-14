@@ -2,35 +2,43 @@ package com.banking.transaction_service.service;
 
 import com.banking.transaction_service.client.ResilientWalletClient;
 import com.banking.transaction_service.client.WalletOperationRequest;
-import com.banking.transaction_service.client.WalletServiceClient;
 import com.banking.transaction_service.dto.TransactionResponse;
 import com.banking.transaction_service.dto.TransferEventPayload;
 import com.banking.transaction_service.dto.TransferRequest;
-import com.banking.transaction_service.entity.*;
+import com.banking.transaction_service.entity.LedgerEntry;
+import com.banking.transaction_service.entity.LedgerEntryType;
+import com.banking.transaction_service.entity.OutboxEvent;
+import com.banking.transaction_service.entity.Transaction;
+import com.banking.transaction_service.entity.TransactionStatus;
 import com.banking.transaction_service.exception.IdempotencyConflictException;
 import com.banking.transaction_service.exception.InvalidTransferException;
 import com.banking.transaction_service.repository.LedgerEntryRepository;
 import com.banking.transaction_service.repository.OutboxEventRepository;
 import com.banking.transaction_service.repository.TransactionRepository;
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.Tracer;
+import io.micrometer.tracing.propagation.Propagator;
+import jakarta.persistence.criteria.Predicate;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.web.client.RestClientException;
-import org.springframework.data.domain.Sort;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.ObjectMapper;
-import java.util.ArrayList;
-import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.client.RestClientException;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 
 @Slf4j
 @Service
@@ -39,11 +47,22 @@ public class TransactionService {
 
     private final TransactionRepository transactionRepository;
     private final LedgerEntryRepository ledgerEntryRepository;
-    //private final WalletServiceClient walletServiceClient;
     private final TransactionTemplate transactionTemplate;
     private final OutboxEventRepository outboxEventRepository;
     private final ResilientWalletClient resilientWalletClient;
     private final ObjectMapper objectMapper;
+    private final Tracer tracer;
+    private final Propagator propagator;
+
+    private String currentTraceparent() {
+        Span currentSpan = tracer.currentSpan();
+        if (currentSpan == null) {
+            return null;
+        }
+        Map<String, String> carrier = new HashMap<>();
+        propagator.inject(currentSpan.context(), carrier, Map::put);
+        return carrier.get("traceparent");
+    }
 
     public TransactionResponse transfer(String idempotencyKey, TransferRequest request) {
         if (request.sourceWalletId().equals(request.destinationWalletId())) {
@@ -96,7 +115,8 @@ public class TransactionService {
                 resilientWalletClient.credit(request.sourceWalletId(), opRequest);
                 reason += " | Compensating refund to source wallet succeeded";
             } catch (RestClientException refundEx) {
-                log.error("CRITICAL: Compensating refund FAILED for transaction {}! Manual reconciliation required.",
+                log.error(
+                        "CRITICAL: Compensating refund FAILED for transaction {}! Manual reconciliation required.",
                         transaction.getId(), refundEx);
                 reason += " | CRITICAL: Compensating refund failed: " + refundEx.getMessage();
             }
@@ -134,57 +154,51 @@ public class TransactionService {
         return TransactionResponse.from(completed);
     }
 
+    /**
+     * Retrieves a paginated, filtered list of transactions ordered newest first.
+     */
+    public Page<TransactionResponse> getTransactions(
+            UUID walletId,
+            String status,
+            Instant fromDate,
+            Instant toDate,
+            String search,
+            int page,
+            int size) {
 
-/**
- * Retrieves a paginated, filtered list of transactions ordered newest first.
- */
-public Page<TransactionResponse> getTransactions(
-    UUID walletId,
-    String status,
-    Instant fromDate,
-    Instant toDate,
-    String search,
-    int page,
-    int size) {
+        Specification<Transaction> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
 
-  Specification<Transaction> spec = (root, query, cb) -> {
-    List<Predicate> predicates = new ArrayList<>();
+            if (walletId != null) {
+                predicates.add(
+                        cb.or(
+                                cb.equal(root.get("sourceWalletId"), walletId),
+                                cb.equal(root.get("destinationWalletId"), walletId)));
+            }
 
-    if (walletId != null) {
-      predicates.add(
-          cb.or(
-              cb.equal(root.get("sourceWalletId"), walletId),
-              cb.equal(root.get("destinationWalletId"), walletId)));
+            if (status != null && !status.isBlank()) {
+                predicates.add(cb.equal(root.get("status"), status.toUpperCase()));
+            }
+
+            if (fromDate != null) {
+                predicates.add(cb.greaterThanOrEqualTo(root.get("createdAt"), fromDate));
+            }
+
+            if (toDate != null) {
+                predicates.add(cb.lessThanOrEqualTo(root.get("createdAt"), toDate));
+            }
+
+            if (search != null && !search.isBlank()) {
+                String pattern = "%" + search.trim().toLowerCase() + "%";
+                predicates.add(cb.like(cb.lower(root.get("idempotencyKey")), pattern));
+            }
+
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+
+        Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
+        return transactionRepository.findAll(spec, pageable).map(TransactionResponse::from);
     }
-
-    if (status != null && !status.isBlank()) {
-      predicates.add(cb.equal(root.get("status"), status.toUpperCase()));
-      // Note: If your entity uses a TransactionStatus enum, replace with:
-      // cb.equal(root.get("status"), TransactionStatus.valueOf(status.toUpperCase()))
-    }
-
-    if (fromDate != null) {
-      predicates.add(cb.greaterThanOrEqualTo(root.get("createdAt"), fromDate));
-    }
-
-    if (toDate != null) {
-      predicates.add(cb.lessThanOrEqualTo(root.get("createdAt"), toDate));
-    }
-
-    if (search != null && !search.isBlank()) {
-      String pattern = "%" + search.trim().toLowerCase() + "%";
-      predicates.add(cb.like(cb.lower(root.get("idempotencyKey")), pattern));
-    }
-
-    return cb.and(predicates.toArray(new Predicate[0]));
-  };
-
-  Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
-  return transactionRepository.findAll(spec, pageable).map(TransactionResponse::from);
-  // Note: Use your existing entity-to-DTO mapper in place of TransactionResponse::from
-}
-
-
 
     public List<TransactionResponse> getWalletTransactions(UUID walletId) {
         return transactionRepository
@@ -195,16 +209,17 @@ public Page<TransactionResponse> getTransactions(
     }
 
     public List<TransactionResponse> getAllTransactions() {
-    return transactionRepository.findAll(Sort.by(Sort.Direction.DESC, "createdAt"))
-            .stream()
-            .map(TransactionResponse::from)
-            .toList();
-}
+        return transactionRepository.findAll(Sort.by(Sort.Direction.DESC, "createdAt"))
+                .stream()
+                .map(TransactionResponse::from)
+                .toList();
+    }
 
     private TransactionResponse handleExistingTransaction(Transaction existing) {
         if (existing.getStatus() == TransactionStatus.PENDING) {
             throw new IdempotencyConflictException(
-                    "Transaction with idempotency key '" + existing.getIdempotencyKey() + "' is currently in progress"
+                    "Transaction with idempotency key '" + existing.getIdempotencyKey()
+                            + "' is currently in progress"
             );
         }
         return TransactionResponse.from(existing);
@@ -243,62 +258,62 @@ public Page<TransactionResponse> getTransactions(
                     eventType,
                     json
             );
+            event.setTraceparent(currentTraceparent());
             outboxEventRepository.save(event);
         } catch (JacksonException ex) {
-            throw new IllegalStateException("Failed to serialize outbox event for transaction " + tx.getId(), ex);
+            throw new IllegalStateException(
+                    "Failed to serialize outbox event for transaction " + tx.getId(), ex);
         }
     }
 
-        /**
+    /**
      * Reverses a completed transaction by creating a new immutable reversing ledger entry.
      */
     public TransactionResponse reverseTransaction(UUID transactionId) {
-      Transaction original =
-          transactionRepository
-              .findById(transactionId)
-              .orElseThrow(
-                  () -> new IllegalArgumentException("Transaction not found: " + transactionId));
+        Transaction original = transactionRepository
+                .findById(transactionId)
+                .orElseThrow(
+                        () -> new IllegalArgumentException("Transaction not found: " + transactionId));
 
-      if (!"COMPLETED".equalsIgnoreCase(String.valueOf(original.getStatus()))) {
-        throw new IllegalStateException("Only COMPLETED transactions can be reversed.");
-      }
+        if (!"COMPLETED".equalsIgnoreCase(String.valueOf(original.getStatus()))) {
+            throw new IllegalStateException("Only COMPLETED transactions can be reversed.");
+        }
 
-      String reversalKey = "rev-" + original.getId();
-      if (transactionRepository.findByIdempotencyKey(reversalKey).isPresent()) {
-        throw new IllegalStateException("This transaction has already been reversed.");
-      }
+        String reversalKey = "rev-" + original.getId();
+        if (transactionRepository.findByIdempotencyKey(reversalKey).isPresent()) {
+            throw new IllegalStateException("This transaction has already been reversed.");
+        }
 
-      // Create new reversing entry with source and destination swapped
-     Transaction reversal =
-    Transaction.builder()
-        .idempotencyKey(reversalKey)
-        .sourceWalletId(original.getDestinationWalletId())
-        .destinationWalletId(original.getSourceWalletId())
-        .amount(original.getAmount())
-        .currency(original.getCurrency())
-        .status(TransactionStatus.PENDING)
-        .build();
+        // Create new reversing entry with source and destination swapped
+        Transaction reversal = Transaction.builder()
+                .idempotencyKey(reversalKey)
+                .sourceWalletId(original.getDestinationWalletId())
+                .destinationWalletId(original.getSourceWalletId())
+                .amount(original.getAmount())
+                .currency(original.getCurrency())
+                .status(TransactionStatus.PENDING)
+                .build();
 
-      reversal = transactionRepository.save(reversal);
+        reversal = transactionRepository.save(reversal);
 
-      WalletOperationRequest amountRequest = new WalletOperationRequest(original.getAmount());
+        WalletOperationRequest amountRequest = new WalletOperationRequest(original.getAmount());
 
         try {
-          // 1. Debit the original recipient
-          resilientWalletClient.debit(original.getDestinationWalletId(), amountRequest);
+            // 1. Debit the original recipient
+            resilientWalletClient.debit(original.getDestinationWalletId(), amountRequest);
 
-          try {
-            // 2. Credit the original sender
-            resilientWalletClient.credit(original.getSourceWalletId(), amountRequest);
-          } catch (Exception creditEx) {
-            // Saga compensation: refund the original recipient if credit fails
-            resilientWalletClient.credit(original.getDestinationWalletId(), amountRequest);
-            throw creditEx;
-          }
+            try {
+                // 2. Credit the original sender
+                resilientWalletClient.credit(original.getSourceWalletId(), amountRequest);
+            } catch (Exception creditEx) {
+                // Saga compensation: refund the original recipient if credit fails
+                resilientWalletClient.credit(original.getDestinationWalletId(), amountRequest);
+                throw creditEx;
+            }
         } catch (Exception ex) {
-          reversal.setStatus(TransactionStatus.FAILED);
-          transactionRepository.save(reversal);
-          throw new IllegalStateException("Reversal failed: " + ex.getMessage(), ex);
+            reversal.setStatus(TransactionStatus.FAILED);
+            transactionRepository.save(reversal);
+            throw new IllegalStateException("Reversal failed: " + ex.getMessage(), ex);
         }
 
         reversal.setStatus(TransactionStatus.REVERSED);

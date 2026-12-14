@@ -24,6 +24,8 @@ import com.banking.transaction_service.exception.InvalidTransferException;
 import com.banking.transaction_service.repository.LedgerEntryRepository;
 import com.banking.transaction_service.repository.OutboxEventRepository;
 import com.banking.transaction_service.repository.TransactionRepository;
+import io.micrometer.tracing.Tracer;
+import io.micrometer.tracing.propagation.Propagator;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
@@ -65,13 +67,15 @@ class TransactionServiceTest {
     @BeforeEach
     void setUp() {
         objectMapper = JsonMapper.builder().build();
-            transactionService = new TransactionService(
-            transactionRepository,
-            ledgerEntryRepository,
-            transactionTemplate,
-            outboxEventRepository,
-            walletServiceClient,
-            objectMapper
+        transactionService = new TransactionService(
+                transactionRepository,
+                ledgerEntryRepository,
+                transactionTemplate,
+                outboxEventRepository,
+                walletServiceClient,
+                objectMapper,
+                Tracer.NOOP,
+                Propagator.NOOP
         );
 
         lenient().when(transactionTemplate.execute(any())).thenAnswer(invocation -> {
