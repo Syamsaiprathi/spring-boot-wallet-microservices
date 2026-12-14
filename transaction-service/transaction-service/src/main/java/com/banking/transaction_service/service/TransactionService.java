@@ -24,6 +24,12 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.data.domain.Sort;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
+import java.util.ArrayList;
+import jakarta.persistence.criteria.Predicate;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 
 @Slf4j
 @Service
@@ -126,6 +132,58 @@ public class TransactionService {
         return TransactionResponse.from(completed);
     }
 
+
+/**
+ * Retrieves a paginated, filtered list of transactions ordered newest first.
+ */
+public Page<TransactionResponse> getTransactions(
+    UUID walletId,
+    String status,
+    Instant fromDate,
+    Instant toDate,
+    String search,
+    int page,
+    int size) {
+
+  Specification<Transaction> spec = (root, query, cb) -> {
+    List<Predicate> predicates = new ArrayList<>();
+
+    if (walletId != null) {
+      predicates.add(
+          cb.or(
+              cb.equal(root.get("sourceWalletId"), walletId),
+              cb.equal(root.get("destinationWalletId"), walletId)));
+    }
+
+    if (status != null && !status.isBlank()) {
+      predicates.add(cb.equal(root.get("status"), status.toUpperCase()));
+      // Note: If your entity uses a TransactionStatus enum, replace with:
+      // cb.equal(root.get("status"), TransactionStatus.valueOf(status.toUpperCase()))
+    }
+
+    if (fromDate != null) {
+      predicates.add(cb.greaterThanOrEqualTo(root.get("createdAt"), fromDate));
+    }
+
+    if (toDate != null) {
+      predicates.add(cb.lessThanOrEqualTo(root.get("createdAt"), toDate));
+    }
+
+    if (search != null && !search.isBlank()) {
+      String pattern = "%" + search.trim().toLowerCase() + "%";
+      predicates.add(cb.like(cb.lower(root.get("idempotencyKey")), pattern));
+    }
+
+    return cb.and(predicates.toArray(new Predicate[0]));
+  };
+
+  Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
+  return transactionRepository.findAll(spec, pageable).map(TransactionResponse::from);
+  // Note: Use your existing entity-to-DTO mapper in place of TransactionResponse::from
+}
+
+
+
     public List<TransactionResponse> getWalletTransactions(UUID walletId) {
         return transactionRepository
                 .findBySourceWalletIdOrDestinationWalletIdOrderByCreatedAtDesc(walletId, walletId)
@@ -187,5 +245,61 @@ public class TransactionService {
         } catch (JacksonException ex) {
             throw new IllegalStateException("Failed to serialize outbox event for transaction " + tx.getId(), ex);
         }
+    }
+
+        /**
+     * Reverses a completed transaction by creating a new immutable reversing ledger entry.
+     */
+    public TransactionResponse reverseTransaction(UUID transactionId) {
+      Transaction original =
+          transactionRepository
+              .findById(transactionId)
+              .orElseThrow(
+                  () -> new IllegalArgumentException("Transaction not found: " + transactionId));
+
+      if (!"COMPLETED".equalsIgnoreCase(String.valueOf(original.getStatus()))) {
+        throw new IllegalStateException("Only COMPLETED transactions can be reversed.");
+      }
+
+      String reversalKey = "rev-" + original.getId();
+      if (transactionRepository.findByIdempotencyKey(reversalKey).isPresent()) {
+        throw new IllegalStateException("This transaction has already been reversed.");
+      }
+
+      // Create new reversing entry with source and destination swapped
+     Transaction reversal =
+    Transaction.builder()
+        .idempotencyKey(reversalKey)
+        .sourceWalletId(original.getDestinationWalletId())
+        .destinationWalletId(original.getSourceWalletId())
+        .amount(original.getAmount())
+        .currency(original.getCurrency())
+        .status(TransactionStatus.PENDING)
+        .build();
+
+      reversal = transactionRepository.save(reversal);
+
+      WalletOperationRequest amountRequest = new WalletOperationRequest(original.getAmount());
+
+        try {
+          // 1. Debit the original recipient
+          walletServiceClient.debit(original.getDestinationWalletId(), amountRequest);
+
+          try {
+            // 2. Credit the original sender
+            walletServiceClient.credit(original.getSourceWalletId(), amountRequest);
+          } catch (Exception creditEx) {
+            // Saga compensation: refund the original recipient if credit fails
+            walletServiceClient.credit(original.getDestinationWalletId(), amountRequest);
+            throw creditEx;
+          }
+        } catch (Exception ex) {
+          reversal.setStatus(TransactionStatus.FAILED);
+          transactionRepository.save(reversal);
+          throw new IllegalStateException("Reversal failed: " + ex.getMessage(), ex);
+        }
+
+        reversal.setStatus(TransactionStatus.REVERSED);
+        return TransactionResponse.from(transactionRepository.save(reversal));
     }
 }
