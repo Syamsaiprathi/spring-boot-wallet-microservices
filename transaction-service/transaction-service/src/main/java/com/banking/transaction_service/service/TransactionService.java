@@ -1,5 +1,6 @@
 package com.banking.transaction_service.service;
 
+import com.banking.transaction_service.client.ResilientWalletClient;
 import com.banking.transaction_service.client.WalletOperationRequest;
 import com.banking.transaction_service.client.WalletServiceClient;
 import com.banking.transaction_service.dto.TransactionResponse;
@@ -38,9 +39,10 @@ public class TransactionService {
 
     private final TransactionRepository transactionRepository;
     private final LedgerEntryRepository ledgerEntryRepository;
-    private final WalletServiceClient walletServiceClient;
+    //private final WalletServiceClient walletServiceClient;
     private final TransactionTemplate transactionTemplate;
     private final OutboxEventRepository outboxEventRepository;
+    private final ResilientWalletClient resilientWalletClient;
     private final ObjectMapper objectMapper;
 
     public TransactionResponse transfer(String idempotencyKey, TransferRequest request) {
@@ -75,7 +77,7 @@ public class TransactionService {
 
         // 3. Debit source wallet
         try {
-            walletServiceClient.debit(request.sourceWalletId(), opRequest);
+            resilientWalletClient.debit(request.sourceWalletId(), opRequest);
         } catch (RestClientException ex) {
             log.warn("Debit failed for transaction {}: {}", transaction.getId(), ex.getMessage());
             Transaction failed = markFailed(transaction, "Debit failed: " + ex.getMessage());
@@ -84,14 +86,14 @@ public class TransactionService {
 
         // 4. Credit destination wallet (with compensating credit rollback on failure)
         try {
-            walletServiceClient.credit(request.destinationWalletId(), opRequest);
+            resilientWalletClient.credit(request.destinationWalletId(), opRequest);
         } catch (RestClientException creditEx) {
             log.error("Credit failed for transaction {}. Initiating compensating refund.",
                     transaction.getId(), creditEx);
             String reason = "Credit failed: " + creditEx.getMessage();
 
             try {
-                walletServiceClient.credit(request.sourceWalletId(), opRequest);
+                resilientWalletClient.credit(request.sourceWalletId(), opRequest);
                 reason += " | Compensating refund to source wallet succeeded";
             } catch (RestClientException refundEx) {
                 log.error("CRITICAL: Compensating refund FAILED for transaction {}! Manual reconciliation required.",
@@ -283,14 +285,14 @@ public Page<TransactionResponse> getTransactions(
 
         try {
           // 1. Debit the original recipient
-          walletServiceClient.debit(original.getDestinationWalletId(), amountRequest);
+          resilientWalletClient.debit(original.getDestinationWalletId(), amountRequest);
 
           try {
             // 2. Credit the original sender
-            walletServiceClient.credit(original.getSourceWalletId(), amountRequest);
+            resilientWalletClient.credit(original.getSourceWalletId(), amountRequest);
           } catch (Exception creditEx) {
             // Saga compensation: refund the original recipient if credit fails
-            walletServiceClient.credit(original.getDestinationWalletId(), amountRequest);
+            resilientWalletClient.credit(original.getDestinationWalletId(), amountRequest);
             throw creditEx;
           }
         } catch (Exception ex) {
