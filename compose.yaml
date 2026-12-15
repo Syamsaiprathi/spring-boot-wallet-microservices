@@ -1,4 +1,7 @@
 services:
+  # ==========================================
+  # EXISTING INFRASTRUCTURE (UNCHANGED)
+  # ==========================================
   wallet-postgres:
     image: postgres:17-alpine
     container_name: wallet-postgres
@@ -169,6 +172,149 @@ services:
     depends_on:
       - prometheus
       - tempo
+    networks:
+      - wallet-network
+    restart: unless-stopped
+
+  # ==========================================
+  # APPLICATION MICROSERVICES (NEW)
+  # ==========================================
+  wallet-service:
+    build:
+      context: ./wallet-service/wallet-service
+    container_name: wallet-service
+    ports:
+      - "8081:8081"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://wallet-postgres:5432/wallet_db
+      SPRING_DATASOURCE_USERNAME: wallet_user
+      SPRING_DATASOURCE_PASSWORD: wallet_password
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://tempo:4318/v1/traces
+      TZ: Asia/Kolkata
+    depends_on:
+      wallet-postgres:
+        condition: service_healthy
+      tempo:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+    networks:
+      - wallet-network
+    restart: unless-stopped
+
+  transaction-service:
+    build:
+      context: ./transaction-service/transaction-service
+    container_name: transaction-service
+    ports:
+      - "8082:8082"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://transaction-postgres:5432/transaction_db
+      SPRING_DATASOURCE_USERNAME: transaction_user
+      SPRING_DATASOURCE_PASSWORD: transaction_password
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      WALLET_SERVICE_BASE_URL: http://wallet-service:8081
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://tempo:4318/v1/traces
+      TZ: Asia/Kolkata
+    depends_on:
+      transaction-postgres:
+        condition: service_healthy
+      wallet-service:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      tempo:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8082/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+    networks:
+      - wallet-network
+    restart: unless-stopped
+
+  notification-service:
+    build:
+      context: ./notification-service/notification-service
+    container_name: notification-service
+    ports:
+      - "8083:8083"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://notification-postgres:5432/notification_db
+      SPRING_DATASOURCE_USERNAME: notification_user
+      SPRING_DATASOURCE_PASSWORD: notification_password
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://tempo:4318/v1/traces
+      TZ: Asia/Kolkata
+    depends_on:
+      notification-postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      tempo:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8083/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+    networks:
+      - wallet-network
+    restart: unless-stopped
+
+  api-gateway:
+    build:
+      context: ./api-gateway/api-gateway
+    container_name: api-gateway
+    ports:
+      - "8085:8085"
+    environment:
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: 6379
+      WALLET_SERVICE_URI: http://wallet-service:8081
+      TRANSACTION_SERVICE_URI: http://transaction-service:8082
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://tempo:4318/v1/traces
+      TZ: Asia/Kolkata
+    depends_on:
+      redis:
+        condition: service_healthy
+      wallet-service:
+        condition: service_healthy
+      transaction-service:
+        condition: service_healthy
+      tempo:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8085/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+    networks:
+      - wallet-network
+    restart: unless-stopped
+
+  wallet-ui:
+    build:
+      context: ./wallet-ui
+      args:
+        VITE_API_BASE_URL: http://localhost:8085
+        VITE_AUTH0_DOMAIN: ${VITE_AUTH0_DOMAIN}
+        VITE_AUTH0_CLIENT_ID: ${VITE_AUTH0_CLIENT_ID}
+        VITE_AUTH0_AUDIENCE: ${VITE_AUTH0_AUDIENCE}
+    container_name: wallet-ui
+    ports:
+      - "5173:80"
+    depends_on:
+      api-gateway:
+        condition: service_healthy
     networks:
       - wallet-network
     restart: unless-stopped
