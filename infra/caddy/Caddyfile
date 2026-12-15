@@ -1,0 +1,11 @@
+{$APP_DOMAIN} {
+    encode gzip zstd
+
+    handle /api/* {
+        reverse_proxy api-gateway:8085
+    }
+
+    handle {
+        reverse_proxy wallet-ui:80
+    }
+}

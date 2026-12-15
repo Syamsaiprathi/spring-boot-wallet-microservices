@@ -16,8 +16,10 @@ replay_pid*
 
 # Local Environment & Secrets
 .env
+.env.prod
 .env.*
 !.env.example
+!.env.*.example
 application-local.yml
 application-local.yaml
 application-local.properties
