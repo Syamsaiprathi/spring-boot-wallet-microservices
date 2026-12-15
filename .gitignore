@@ -9,6 +9,7 @@ build/
 *.class
 *.log
 *.jar
+!**/gradle-wrapper.jar
 *.war
 *.ear
 hs_err_pid*
