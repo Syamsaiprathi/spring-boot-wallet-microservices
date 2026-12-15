@@ -1,25 +1,29 @@
-name: Production Build & Push to GHCR
-
-on:
-  push:
-    branches:
-      - production
-  pull_request:
-    branches:
-      - main
-      - production
-  workflow_dispatch:
-
-permissions:
-  contents: read
-
-env:
-  REGISTRY: ghcr.io
-
-jobs:
-  verify-backend:
+verify-backend:
     name: Verify ${{ matrix.service }}
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: test_db
+          POSTGRES_USER: test_user
+          POSTGRES_PASSWORD: test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -p 5432 -U test_user -d test_db"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     strategy:
       fail-fast: false
       matrix:
@@ -45,119 +49,24 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
+      - name: Verify Postgres and Redis ports
+        run: |
+          timeout 5 bash -c 'cat < /dev/null > /dev/tcp/127.0.0.1/5432'
+          timeout 5 bash -c 'cat < /dev/null > /dev/tcp/127.0.0.1/6379'
+
       - name: Run Gradle check
         working-directory: ${{ matrix.path }}
+        env:
+          SPRING_DATASOURCE_URL: jdbc:postgresql://127.0.0.1:5432/test_db
+          SPRING_DATASOURCE_USERNAME: test_user
+          SPRING_DATASOURCE_PASSWORD: test_password
+          SPRING_FLYWAY_URL: jdbc:postgresql://127.0.0.1:5432/test_db
+          SPRING_FLYWAY_USER: test_user
+          SPRING_FLYWAY_PASSWORD: test_password
+          SPRING_DATA_REDIS_HOST: 127.0.0.1
+          SPRING_DATA_REDIS_PORT: "6379"
+          SPRING_KAFKA_LISTENER_AUTO_STARTUP: "false"
+          MANAGEMENT_TRACING_ENABLED: "false"
         run: |
           chmod +x gradlew
-          ./gradlew check --no-daemon
-
-  verify-frontend:
-    name: Verify wallet-ui
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: wallet-ui/package-lock.json
-
-      - name: Install and build wallet-ui
-        working-directory: wallet-ui
-        run: |
-          npm ci
-          npm run build
-
-  push-backend-images:
-    name: Push ${{ matrix.service }}
-    needs: [verify-backend, verify-frontend]
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - service: wallet-service
-            context: ./wallet-service/wallet-service
-          - service: transaction-service
-            context: ./transaction-service/transaction-service
-          - service: notification-service
-            context: ./notification-service/notification-service
-          - service: api-gateway
-            context: ./api-gateway/api-gateway
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Lowercase repository owner
-        id: owner
-        run: echo "value=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v4
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push image
-        uses: docker/build-push-action@v7
-        with:
-          context: ${{ matrix.context }}
-          push: true
-          tags: |
-            ${{ env.REGISTRY }}/${{ steps.owner.outputs.value }}/${{ matrix.service }}:latest
-            ${{ env.REGISTRY }}/${{ steps.owner.outputs.value }}/${{ matrix.service }}:${{ github.sha }}
-          cache-from: type=gha,scope=${{ matrix.service }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
-
-  push-frontend-image:
-    name: Push wallet-ui
-    needs: [verify-backend, verify-frontend]
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Lowercase repository owner
-        id: owner
-        run: echo "value=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v4
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push wallet-ui image
-        uses: docker/build-push-action@v7
-        with:
-          context: ./wallet-ui
-          push: true
-          build-args: |
-            VITE_API_BASE_URL=https://${{ vars.APP_DOMAIN }}
-            VITE_AUTH0_DOMAIN=${{ vars.VITE_AUTH0_DOMAIN }}
-            VITE_AUTH0_CLIENT_ID=${{ vars.VITE_AUTH0_CLIENT_ID }}
-            VITE_AUTH0_AUDIENCE=${{ vars.VITE_AUTH0_AUDIENCE }}
-          tags: |
-            ${{ env.REGISTRY }}/${{ steps.owner.outputs.value }}/wallet-ui:latest
-            ${{ env.REGISTRY }}/${{ steps.owner.outputs.value }}/wallet-ui:${{ github.sha }}
-          cache-from: type=gha,scope=wallet-ui
-          cache-to: type=gha,mode=max,scope=wallet-ui
+          ./gradlew check --no-daemon --stacktrace
